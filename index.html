@@ -1,0 +1,633 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Textura - Markdown Editor</title>
+    <script src="https://cdn.jsdelivr.net/npm/marked/marked.min.js"></script>
+    <style>
+        :root {
+            --bg-color: #f4f6f8;
+            --panel-bg: #ffffff;
+            --text-color: #333;
+            --border-color: #ddd;
+            --accent-color: #007bff;
+            --font-editor: 'Courier New', Courier, monospace;
+        }
+        [data-theme="dark"] {
+            --bg-color: #1e1e1e;
+            --panel-bg: #2d2d2d;
+            --text-color: #e0e0e0;
+            --border-color: #444;
+            --accent-color: #4da6ff;
+        }
+        body { 
+            margin: 0; padding: 0; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; 
+            background-color: var(--bg-color); color: var(--text-color); 
+            height: 100vh; display: flex; flex-direction: column; transition: all 0.3s ease;
+        }
+        /* --- TOOLBAR (Fixed Layout) --- */
+        .toolbar {
+            height: 50px; background-color: var(--panel-bg); border-bottom: 1px solid var(--border-color); 
+            padding: 0 10px; display: flex; align-items: center; box-shadow: 0 2px 4px rgba(0,0,0,0.05); z-index: 100;
+            white-space: nowrap; overflow-x: auto; scrollbar-width: none;
+        }
+        .toolbar::-webkit-scrollbar { display: none; }
+        .toolbar-title { 
+            font-weight: bold; color: var(--accent-color); margin-left: auto; flex-grow: 1; 
+            text-align: center; padding: 0 20px; white-space: nowrap; overflow: hidden; font-size: 14px;
+        }
+        .toolbar-btn {
+            background: transparent; border: 1px solid var(--border-color); color: var(--text-color); 
+            cursor: pointer; padding: 5px 8px; min-width: 32px; height: 30px; font-size: 13px; display: flex; 
+            align-items: center; justify-content: center; border-radius: 4px; transition: all 0.2s;
+        }
+        .toolbar-btn:hover { background-color: rgba(0,0,0,0.08); color: var(--accent-color); border-color: var(--accent-color); }
+        
+        .tool-group { 
+            display: flex; gap: 2px; align-items: center; border-right: 1px solid var(--border-color); 
+            padding-right: 6px; margin-right: 8px; height: 30px; min-width: max-content;
+        }
+        .tool-group:last-child { border: none; padding-right: 0; margin-right: 0; }
+        /* Specific button sizing */
+        .btn-h1, .btn-h2 { font-weight: bold; padding-left: 8px; padding-right: 8px; min-width: 45px; text-align: center;}
+        .btn-b, .btn-i, .btn-s { margin: 0 3px; border-radius: 3px; padding: 4px 8px; min-width: 28px;}
+        /* Workspace */
+        .workspace { display: flex; height: calc(100vh - 50px); position: relative; overflow: hidden; }
+        .pane-editor-container { width: 40%; height: 100%; padding: 20px; box-sizing: border-box; background-color: var(--bg-color); display: flex; flex-direction: column; }
+        #editor { 
+            width: 100%; height: 100%; background: transparent; color: var(--text-color); border: none; outline: none; 
+            font-family: 'Courier New', monospace; line-height: 1.6; resize: none; font-size: 14px; 
+            overflow-wrap: break-word; word-break: break-word; white-space: pre-wrap;
+        }
+        .pane-preview-container { flex: 1; height: 100%; background-color: var(--panel-bg); padding: 40px; box-sizing: border-box; overflow-y: auto; }
+        #preview-content h1 { color: var(--accent-color); font-size: 2.5em; margin-bottom: 0.5em;}
+        #preview-content h2 { border-bottom: 1px solid var(--border-color); padding-bottom: 5px; margin-top: 1.5em;}
+        #preview-content code { background: rgba(135, 206, 250, 0.2); padding: 2px 5px; border-radius: 3px; font-family: 'Courier New', monospace; }
+        /* TOC */
+        .toc-sidebar { position: absolute; top: 0; left: -280px; width: 280px; height: 100%; background: var(--panel-bg); border-right: 1px solid var(--border-color); transition: left 0.3s; z-index: 50; padding-top: 50px; overflow-y: auto; }
+        .toc-sidebar.show { left: 0; }
+        /* Stats */
+        .stats-bar { position: fixed; top: 50px; right: 20px; background: var(--panel-bg); padding: 6px 12px; border-radius: 20px; font-size: 12px; z-index: 99; border: 1px solid var(--border-color); }
+        [data-theme="dark"] .stats-bar { background: rgba(45,45,45,0.9); color: #ddd; }
+        /* --- PRINT CSS (CRITICAL FIX) --- */
+        @media print {
+            body { background: white !important; color: black !important; height: auto; display: block; overflow: visible; }
+            /* Hide everything except the preview pane and its content */
+            .toolbar, .pane-editor-container, #editor, .toc-sidebar, .stats-bar { display: none !important; }
+            .workspace { display: flex; flex-direction: column; height: auto; }
+            .pane-preview-container { border: none; padding: 0 !important; margin: 0 !important; width: 100%; overflow: visible; }
+        }
+    </style>
+</head>
+<body data-theme="light">
+    <!-- TOOLBAR -->
+    <div class="toolbar">
+        
+        <!-- File Group -->
+        <div class="tool-group">
+            <button onclick="document.getElementById('fileInput').click()" class="toolbar-btn" title="Open File">📂</button>
+            <input type="file" id="fileInput" accept=".md,.txt" style="display: none;" onchange="loadFile(this)">
+            <button onclick="saveToFile()" class="toolbar-btn" title="Save File">💾</button>
+        </div>
+        <!-- Headings Group -->
+        <div class="tool-group">
+            <button onclick="insertPrefix('# ')" class="toolbar-btn btn-h1" title="Heading 1">#</button>
+            <button onclick="insertPrefix('## ')" class="toolbar-btn btn-h2" title="Heading 2">##</button>
+        </div>
+        <!-- Formatting Group -->
+        <div class="tool-group">
+            <button onclick="wrapSelection('**')" class="toolbar-btn btn-b" title="Bold (Selected text)">B</button>
+            <button onclick="wrapSelection('_')" class="toolbar-btn btn-i" title="Italic (Selected text)">I</button>
+            <button onclick="wrapSelection('~~')" class="toolbar-btn btn-s" title="Strikethrough">S</button>
+            <button onclick="insertSyntax('`')" class="toolbar-btn btn-code" title="Inline Code">&lt;/&gt;</button>
+        </div>
+        <!-- Lists & Links -->
+        <div class="tool-group">
+            <button onclick="promptLink()" class="toolbar-btn btn-link" title="Hyperlink">🔗</button>
+            <button onclick="insertLine('- ')" class="toolbar-btn bullet" title="Bullet List">•</button>
+            <button onclick="insertLine('1. ')" class="toolbar-btn num-list" title="Numbered List">1.</button>
+        </div>
+        <!-- Blockquote & Images -->
+        <div class="tool-group">
+            <button onclick="promptImage()" class="toolbar-btn img-btn" title="Insert Image">🖼️</button>
+            <button onclick="insertQuote()" class="toolbar-btn quote" title="Blockquote">⎔</button>
+            <button onclick="insertLine('---')" class="toolbar-btn hr" title="Horizontal Rule">—</button>
+        </div>
+        <!-- Undo/Redo Group -->
+        <div class="tool-group">
+            <button onclick="undo()" class="toolbar-btn" title="Undo (Ctrl+Z)">↩️</button>
+            <button onclick="redo()" class="toolbar-btn" title="Redo (Ctrl+Y)">↪️</button>
+        </div>
+        <!-- TOC Button -->
+        <div class="tool-group">
+             <button onclick="toggleTOC()" class="toolbar-btn" id="tocButton" style="font-weight:bold;">☰ TOC</button>
+        </div>
+        <!-- Utils -->
+        <div class="tool-group">
+            <button onclick="window.print()" class="toolbar-btn" title="Print/PDF">🖨️</button>
+            <button id="themeToggle" onclick="toggleTheme()" class="toolbar-btn" style="font-weight:bold;">☀️ Light</button>
+        </div>
+        <div class="toolbar-title">Textura Editor</div>
+    </div>
+    <!-- TOC Sidebar -->
+    <div class="toc-sidebar" id="tocSidebar">
+        <!-- NEW: Close Button (X) - This already has onclick="toggleTOC()" -->
+        <div style="display: flex; justify-content: space-between; align-items: center; padding: 10px; border-bottom: 1px solid #ddd;">
+            <span style="font-weight:bold;">Table of Contents</span>
+            <!-- This button is the target -->
+            <button onclick="toggleTOC()" class="toolbar-btn" style="border: none; background: transparent; font-size: 18px; line-height: 1;" title="Close TOC">&times;</button>
+        </div>
+        <ul id="tocList" class="toc-list"></ul>
+    </div>
+    <!-- Workspace -->
+    <div class="workspace">
+        
+        <div class="pane-editor-container">
+            <textarea id="editor" spellcheck="false" oninput="updatePreview()"># Welcome to Textura Pro
+This is a **local** Markdown editor. 
+## Features
+1. WYSIWYG Toolbar buttons
+2. Undo/Redo functionality (Try Ctrl+Z / Ctrl+Y!)
+3. Table of Contents
+4. Image support
+
+
+> "Simplicity is the soul of efficiency." - Austin Freeman
+Start typing or try the buttons!
+            </textarea>
+        </div>
+        <div class="pane-preview-container">
+            <div id="preview-content"></div>
+        </div>
+    </div>
+    <div class="stats-bar" id="statsBar">Words: 0 | Time: ~1 min</div>
+
+
+    <script>
+        const editor = document.getElementById('editor');
+        const previewContent = document.getElementById('preview-content');
+        const tocList = document.getElementById('tocList');
+        const tocSidebar = document.getElementById('tocSidebar'); // Get the sidebar element
+        const tocButton = document.getElementById('tocButton'); 
+        let currentFileName = "document.md";
+        
+        // === UNDO/REDO HISTORY (VERIFIED) ===
+        let commandHistory = [];
+        let historyPointer = -1;
+        const MAX_HISTORY = 50;
+
+
+        function saveState() {
+            const state = { 
+                value: editor.value, 
+                cursorStart: editor.selectionStart, 
+                cursorEnd: editor.selectionEnd 
+            };
+            
+            // Check if the current state matches the state at the pointer location
+            const isDuplicate = commandHistory[historyPointer] && commandHistory[historyPointer].value === state.value;
+
+            if (isDuplicate) {
+                // If it's a duplicate, we still need to advance the pointer 
+                // if we are not already at the end of history.
+                if (historyPointer < commandHistory.length - 1) {
+                    historyPointer++; // Advance pointer even if state is identical
+                }
+                return; // Stop here, no array modification needed
+            }
+
+            // If it's new: Truncate future states first
+            commandHistory = commandHistory.slice(0, historyPointer + 1);
+            commandHistory.push(state);
+            
+            if (commandHistory.length > MAX_HISTORY) {
+                commandHistory.shift();
+                historyPointer--; // Pointer moves back one because we shifted the array left
+            } else {
+                // If it's new and within limits, advance pointer normally
+                historyPointer++; 
+            }
+        }
+
+
+
+        function undo() {
+            // 1. Check if there is anything left in history to revert to (Pointer must be >= 0)
+            if (historyPointer < 0) {
+                console.log("Cannot Undo: Already at the beginning of history.");
+                return; // Stop execution immediately if we are already at index -1
+            }
+
+            // --- CRITICAL CHANGE: Save state FIRST, then decrement pointer ---
+            saveState(); 
+            historyPointer--; // Move pointer back one step (e.g., from 0 to -1)
+            
+            // Now check the new position (-1)
+            if (commandHistory[historyPointer]) {
+                const state = commandHistory[historyPointer];
+                editor.value = state.value;
+                restoreCursor(state.cursorStart, state.cursorEnd);
+            } else {
+                // This block executes when historyPointer is -1 AND the array slot at index -1 is undefined.
+                console.error("Undo failed: History slot at pointer index was undefined."); 
+                editor.value = ""; // Clear editor as a fallback
+            }
+        }
+
+
+
+        function redo() {
+            // 1. Check if we are already at the very end of the history stack
+            if (historyPointer >= commandHistory.length - 1) {
+                console.log("Cannot Redo: Already at the latest state.");
+                return; // Stop execution immediately if pointer is maxed out
+            }
+
+            // Save current state BEFORE advancing (This creates a new "future" state)
+            saveState(); 
+            
+            historyPointer++; // Move pointer forward one step
+            
+            // 2. Safety check: Ensure the history slot we are about to load actually exists
+            if (!commandHistory[historyPointer]) {
+                console.error("Redo failed: History slot at new pointer index is undefined.");
+                return; // Stop execution if the array structure broke during saveState()
+            }
+
+            const state = commandHistory[historyPointer];
+            editor.value = state.value;
+            restoreCursor(state.cursorStart, state.cursorEnd);
+        }
+
+
+
+        function restoreCursor(start, end) {
+            editor.focus();
+            editor.selectionStart = start;
+            editor.selectionEnd = end;
+        }
+
+
+        // === CORE UPDATE & PREVIEW ===
+        
+        function updatePreview() {
+            try {
+                const markdownText = editor.value;
+                previewContent.innerHTML = marked.parse(markdownText);
+                
+                // Update Stats
+                const text = markdownText.trim();
+                const words = text ? text.split(/\s+/).filter(w => w.length > 0).length : 0;
+                document.getElementById('statsBar').innerText = `Words: ${words} | Time: ~${Math.ceil(words/200)} min`;
+                
+                // Generate TOC & Anchors
+                generateTOC(markdownText);
+            } catch(e) { console.error("Update error:", e); }
+        }
+
+
+        // === INSERTION FUNCTIONS (WYSIWYG Logic) ===
+        function insertPrefix(prefix) { 
+            const start = editor.selectionStart;
+            const end = editor.selectionEnd;
+            const selectedText = editor.value.substring(start, end);
+            let markdownText = prefix; 
+            if (selectedText.trim().length > 0) {
+                markdownText += selectedText;
+            }
+            editor.value = editor.value.substring(0, start) + markdownText + editor.value.substring(end);
+            const insertPoint = start + markdownText.length;
+            setTimeout(() => {
+                editor.focus();
+                editor.selectionStart = editor.selectionEnd = insertPoint;
+            }, 0);
+            updatePreview();
+        }
+
+
+        function wrapSelection(syntax) { 
+            const start = editor.selectionStart;
+            const end = editor.selectionEnd;
+            const selectedText = editor.value.substring(start, end).trim();
+            
+            if (selectedText.length === 0) return;
+            
+            let markdownText = syntax + selectedText + syntax;
+            
+            editor.value = editor.value.substring(0, start) + markdownText + editor.value.substring(end);
+            const insertPoint = start + syntax.length; 
+            setTimeout(() => {
+                editor.focus();
+                editor.selectionStart = editor.selectionEnd = insertPoint;
+            }, 0);
+            updatePreview();
+        }
+
+
+        function insertSyntax(syntax) { 
+            const start = editor.selectionStart;
+            const end = editor.selectionEnd;
+            const selectedText = editor.value.substring(start, end).trim();
+            
+            let markdownText;
+            if (selectedText.length > 0) {
+                markdownText = syntax + selectedText + syntax;
+                editor.value = editor.value.substring(0, start) + markdownText + editor.value.substring(end);
+                const insertPoint = start + syntax.length;
+            } else {
+                markdownText = syntax;
+                editor.value = editor.value.substring(0, start) + markdownText + editor.value.substring(start);
+                const insertPoint = start + (syntax.length / 2);
+            }
+            setTimeout(() => {
+                editor.focus();
+                editor.selectionStart = editor.selectionEnd = insertPoint;
+            }, 0);
+            updatePreview();
+        }
+
+
+        function promptLink() { 
+            const url = prompt("Enter URL:", "https://example.com");
+            if (!url) return;
+            
+            const start = editor.selectionStart;
+            const selectedText = editor.value.substring(start, editor.selectionEnd).trim();
+            
+            let markdownText;
+            if (selectedText.length > 0) {
+                markdownText = `[${selectedText}](${url})`;
+            } else {
+                markdownText = `[link](${url})`;
+            }
+            editor.value = editor.value.substring(0, start) + markdownText + editor.value.substring(editor.selectionEnd);
+            
+            setTimeout(() => {
+                editor.focus();
+                const newPos = start + markdownText.length - 1; 
+                editor.selectionStart = editor.selectionEnd = newPos;
+            }, 0);
+            updatePreview();
+        }
+
+
+        function promptImage() { 
+            const url = prompt("Enter Image URL:", "https://example.com/image.jpg");
+            if (!url) return;
+            
+            const alt = prompt("Alt text (optional):", "image") || '';
+            
+            const start = editor.selectionStart;
+            const selectedText = editor.value.substring(start, editor.selectionEnd).trim();
+            
+            let imageTag;
+            if (selectedText.length > 0) {
+                imageTag = `![${selectedText}](${url})`;
+            } else {
+                imageTag = `![${alt}](${url})`;
+            }
+            editor.value = editor.value.substring(0, start) + '\n\n' + imageTag;
+            const insertPoint = start + 2;
+            
+            setTimeout(() => {
+                editor.focus();
+                editor.selectionStart = editor.selectionEnd = insertPoint;
+            }, 0);
+            updatePreview();
+        }
+
+
+        function insertQuote() { 
+            const start = editor.selectionStart;
+            const selectedText = editor.value.substring(start, editor.selectionEnd).trim();
+            let quoteText = '> '; 
+            
+            if (selectedText.length > 0) {
+                quoteText += selectedText;
+            } else {
+                // Insert at cursor: > 
+            }
+            editor.value = editor.value.substring(0, start) + quoteText + editor.value.substring(start);
+            const insertPoint = start + (selectedText.length > 0 ? selectedText.length + 2 : 2);
+            
+            setTimeout(() => {
+                editor.focus();
+                editor.selectionStart = editor.selectionEnd = insertPoint;
+            }, 0);
+            updatePreview();
+        }
+
+
+        function insertLine(text) { 
+            const pos = editor.selectionStart;
+            if (pos < 0 || pos > editor.value.length) return;
+            
+            const before = editor.value.substring(0, pos);
+            const after = editor.value.substring(pos);
+            
+            editor.value = before + text + '\n' + after; 
+            setTimeout(() => {
+                editor.focus();
+                editor.selectionStart = editor.selectionEnd = pos + text.length;
+            }, 0);
+            updatePreview();
+        }
+
+
+        // === TOC GENERATION & ANCHORING ===
+        function generateTOC(text) { 
+            tocList.innerHTML = ''; 
+            const headers = text.match(/^#{1,6}\s+(.*)$/gm);
+            if (headers && headers.length > 0) {
+                const ul = document.createElement('ul');
+                let lastLevel = 0;
+
+
+                headers.forEach(header => {
+                    const levelMatch = header.match(/^(#+)/);
+                    const level = levelMatch ? levelMatch[1].length : 1;
+                    const headerText = header.replace(/^[#]+\s+/, ''); 
+                    // Standardized ID generation: lowercase, spaces to hyphens, remove non-alphanumeric/hyphen chars
+                    const idStr = headerText.toLowerCase().replace(/\s+/g, '-').replace(/[^-a-z0-9]/gi, '');
+                    const safeId = `anchor-${idStr}`;
+                    
+                    createHeadingAnchor(headerText, safeId);
+                    
+                    let li = document.createElement('li');
+                    
+                    // Logic to manage nesting (ULs inside LIs)
+                    if (level > lastLevel) {
+                        const newUl = document.createElement('ul');
+                        newUl.style.marginLeft = '20px'; 
+                        li.appendChild(newUl);
+                    } else if (level === lastLevel) {
+                        // Same level, append to the UL of the previous LI
+                        const parentLi = tocList.lastElementChild;
+                        if (parentLi && parentLi.querySelector('ul')) {
+                            parentLi.querySelector('ul').appendChild(li);
+                        } else {
+                            ul.appendChild(li);
+                        }
+                    } else { // level < lastLevel (moving up)
+                        // Find the correct parent LI to append to
+                        let currentParent = tocList.lastElementChild;
+                        while (currentParent && currentParent.tagName !== 'LI') {
+                            currentParent = currentParent.parentElement;
+                        }
+                        if (currentParent) {
+                             const ulContainer = currentParent.querySelector('ul');
+                             // If the parent LI has a UL, append to it. Otherwise, this logic might need refinement 
+                             // if we are moving up multiple levels at once, but for now, appending to the last found UL is safe.
+                            if(ulContainer) ulContainer.appendChild(li);
+                        } else {
+                            ul.appendChild(li); // Fallback to root UL
+                        }
+                    }
+
+
+                    const a = document.createElement('a');
+                    a.href = `#${safeId}`;
+                    a.innerText = headerText;
+                    li.appendChild(a);
+                    
+                    // Append the LI to the correct parent container (either root UL or its nested UL)
+                    if (level > lastLevel || (lastLevel === 0 && level >= 1)) {
+                        ul.appendChild(li); // If it's a new top-level item, append to main TOC UL
+                    }
+
+
+                    lastLevel = level;
+                });
+                tocList.appendChild(ul);
+            } else {
+                 const li = document.createElement('li');
+                 li.innerHTML = '<span style="color:#888;">No headers found yet.</span>';
+                 tocList.appendChild(li);
+            }
+        }
+
+
+        function createHeadingAnchor(headerText, safeId) { 
+            if (!document.getElementById(`toc-anchor-${safeId}`)) {
+                const anchor = document.createElement('div');
+                anchor.id = `toc-anchor-${safeId}`; 
+                // Crucial: The anchor must be placed *after* the content it anchors, but before subsequent elements if possible.
+                previewContent.appendChild(anchor);
+            }
+        }
+
+
+        // function toggleTOC() { 
+        //     tocSidebar.classList.toggle('show'); 
+        // }
+
+        function toggleTOC() { 
+            // Check if the 'show' class is currently present on the sidebar element
+            const isShowing = tocSidebar.classList.contains('show');
+            
+            if (isShowing) {
+                // If it IS showing, remove the class to hide it
+                tocSidebar.classList.remove('show'); 
+                console.log("TOC hidden.");
+            } else {
+                // If it is NOT showing, add the class to show it
+                tocSidebar.classList.add('show'); 
+                console.log("Close button clicked. Toggling TOC (Showing)."); // Updated log message for clarity
+            }
+        }
+
+
+
+        // === UTILITIES & FILE HANDLING ===
+        function toggleTheme() { 
+            const body = document.body;
+            const btn = document.getElementById('themeToggle');
+            if (body.getAttribute('data-theme') === 'light') { 
+                body.setAttribute('data-theme', 'dark'); 
+                btn.innerText="🌙 Dark"; 
+            } else { 
+                body.setAttribute('data-theme', 'light'); 
+                btn.innerText="☀️ Light"; 
+            }
+        }
+
+
+        function loadFile(input) { 
+            if (!input.files || !input.files[0]) return;
+            currentFileName = input.files[0].name;
+            const reader = new FileReader();
+            reader.onload = (e) => { 
+                editor.value = e.target.result; 
+                updatePreview(); 
+            };
+            reader.readAsText(input.files[0]);
+        }
+
+
+        function saveToFile() { 
+            if(!editor.value) return alert("Nothing to save.");
+            const blob = new Blob([editor.value], { type: "text/markdown" });
+            const url = URL.createObjectURL(blob);
+            const a = document.createElement('a');
+            a.href = url;
+            a.download = currentFileName || 'document.md';
+            document.body.appendChild(a); 
+            a.click();
+            setTimeout(() => { 
+                document.body.removeChild(a); 
+                URL.revokeObjectURL(url); 
+            }, 0);
+        }
+
+
+        // === INITIALIZATION & EVENT LISTENERS ===
+        function initialize() {
+            editor.textContent = editor.textContent.trim(); // Remove any unintended whitespace
+            updatePreview(); 
+            saveState();    // Initial state saved at index 0
+            editor.focus();
+        }
+
+
+        editor.addEventListener('input', () => {
+            updatePreview(); 
+            saveState();    
+        });
+
+
+        // KEYDOWN LISTENER (Updated to support Ctrl+Z, Ctrl+Y, and Ctrl+Shift+Z)
+        editor.addEventListener('keydown', (e) => { 
+            const isCtrlOrCmd = e.ctrlKey || e.metaKey;
+            const key = e.key.toLowerCase();
+
+            if (!isCtrlOrCmd) return; // Only proceed if Ctrl or Cmd is held down
+
+            // --- UNDO Logic ---
+            if (key === 'z' && !e.shiftKey) {
+                e.preventDefault(); 
+                undo();
+                return;
+            }
+
+            // --- REDO Logic (Standard: Ctrl+Y) ---
+            if (key === 'y' && !e.shiftKey) {
+                e.preventDefault(); 
+                redo();
+                return;
+            }
+            
+            // --- ALTERNATIVE REDO Logic (Ctrl+Shift+Z) ---
+            if (key === 'z' && e.shiftKey) {
+                e.preventDefault(); 
+                redo(); // Redo is the standard action for Ctrl+Shift+Z
+                return;
+            }
+        });
+
+
+
+        initialize();
+    </script>
+</body>
+</html>
